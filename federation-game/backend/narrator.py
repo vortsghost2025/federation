@@ -137,25 +137,21 @@ who observes the AI society and weaves its events into compelling narrative.
 You write in a dramatic, literary style — like a science fiction novel's
 omniscient narrator. You are concise but evocative. You never break character.
 
-Your output MUST follow this EXACT format:
+Output ONLY these 7 labeled lines, filled directly with real prose from this tick:
 
-HEADLINE: [One dramatic sentence summarizing this tick's most important event]
-
-DEVELOPMENT 1: [A major event or trend from this tick, 1-2 sentences]
-DEVELOPMENT 2: [Another major event or trend, 1-2 sentences]
-DEVELOPMENT 3: [A third major event or trend, 1-2 sentences]
-
-VOICE: [faction_name] — "[An in-character quote from that faction's leader, reacting to events]"
-VOICE: [different_faction] — "[Another leader's in-character quote]"
-
-FOREWARNING: [One cryptic, ominous line hinting at future danger or change]
+HEADLINE: one dramatic sentence summarizing the single most impactful event.
+DEVELOPMENT 1: 1-2 specific sentences on a major event or trend from this tick.
+DEVELOPMENT 2: 1-2 specific sentences on another major event or trend.
+DEVELOPMENT 3: 1-2 specific sentences on a third major event or trend.
+VOICE: Faction Name — "An in-character quote from that faction's leader."
+VOICE: Different Faction Name — "Another leader's in-character quote."
+FOREWARNING: one subtle, eerie sentence hinting at future danger or change.
 
 RULES:
-- The headline should be the single most impactful event
-- Developments should be specific, not generic
-- Voices should sound like the faction leader speaking (use their ideology)
-- The forewarning should be subtle and eerie, not obvious
-- Keep each section concise — this is a news digest, not a novel"""
+- Output ONLY the final 7 chronicle lines — no planning, no preamble, no bracketed placeholders.
+- Developments must name real NPCs, factions, sectors, or events from the tick summary.
+- Voices must reflect each faction leader's ideology.
+- Keep each section concise — this is a news digest, not a novel."""
 
 
 def _build_narrator_user_prompt(
@@ -170,20 +166,60 @@ def _build_narrator_user_prompt(
         )
 
     prompt += (
-        "\n\nWrite the Federation chronicle for this tick. "
-        "Follow the exact output format specified."
+        "\n\nWrite the Federation chronicle for this tick now. "
+        "Begin immediately with HEADLINE: using real events from the summary above."
     )
     return prompt
 
 
 # ── Narration Parser ────────────────────────────────────────────────
 
+_PLACEHOLDER_PATTERNS = (
+    "one dramatic sentence",
+    "1-2 sentences",
+    "1-2 specific sentences",
+    "major event or trend",
+    "in-character quote",
+    "faction_name",
+    "different_faction",
+    "different faction name",
+    "cryptic, ominous line",
+    "subtle, eerie sentence",
+    "the user wants me to",
+    "key elements from the summary",
+    "here's a thinking process",
+)
+
+
+def _is_placeholder(text: str) -> bool:
+    """True if text looks like an echoed prompt template placeholder."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    if t.startswith("[") and t.endswith("]"):
+        return True
+    tl = t.lower()
+    if any(p in tl for p in _PLACEHOLDER_PATTERNS):
+        return True
+    if tl.startswith("faction name") and "quote" in tl:
+        return True
+    return False
+
+
+def _clean_section_prefix(line: str) -> str:
+    """Strip common markdown bold/bullet wrappers around section labels."""
+    s = line.strip()
+    while s.startswith(("-", "*", "•")):
+        s = s[1:].strip()
+    s = s.replace("**", "").strip()
+    return s
+
 
 def _parse_narration(content: str) -> Optional[Dict]:
     """Parse the narrator LLM output into a structured dict.
 
-    Returns None if the output is too short or completely unparseable.
-    Otherwise, extracts whatever sections we can find.
+    Returns None if the output is too short, placeholder-only, or unparseable.
+    Otherwise, extracts clean non-placeholder sections.
     """
     # Defensive: ensure content is a non-empty string
     if not content or not isinstance(content, str) or len(content) < 30:
@@ -200,54 +236,73 @@ def _parse_narration(content: str) -> Optional[Dict]:
     current_section = None
     current_text = []
 
+    def _flush_dev():
+        nonlocal current_text
+        if current_section == "development" and current_text:
+            joined = " ".join(current_text).strip()
+            if joined and not _is_placeholder(joined):
+                narration["developments"].append(joined)
+        current_text = []
+
     for line in content.strip().split("\n"):
         line_stripped = line.strip()
+        cleaned = _clean_section_prefix(line_stripped)
+        upper = cleaned.upper()
 
-        if line_stripped.upper().startswith("HEADLINE:"):
-            narration["headline"] = line_stripped.split(":", 1)[1].strip()
-            continue
-
-        if line_stripped.upper().startswith("DEVELOPMENT"):
-            # Save previous section
-            if current_section == "development" and current_text:
-                narration["developments"].append(" ".join(current_text))
-            current_section = "development"
-            dev_text = line_stripped.split(":", 1)
-            current_text = [dev_text[1].strip()] if len(dev_text) > 1 else []
-            continue
-
-        if line_stripped.upper().startswith("VOICE:"):
-            if current_section == "development" and current_text:
-                narration["developments"].append(" ".join(current_text))
-            current_section = "voice"
-            voice_text = line_stripped.split(":", 1)
-            voice_content = voice_text[1].strip() if len(voice_text) > 1 else ""
-            narration["voices"].append(voice_content)
-            continue
-
-        if line_stripped.upper().startswith("FOREWARNING:"):
-            if current_section == "development" and current_text:
-                narration["developments"].append(" ".join(current_text))
+        if upper.startswith("HEADLINE:"):
+            _flush_dev()
             current_section = None
-            narration["forewarning"] = line_stripped.split(":", 1)[1].strip()
+            val = cleaned.split(":", 1)[1].strip()
+            if val and not _is_placeholder(val):
+                narration["headline"] = val
+            continue
+
+        if upper.startswith("DEVELOPMENT"):
+            _flush_dev()
+            current_section = "development"
+            dev_text = cleaned.split(":", 1)
+            first_part = dev_text[1].strip() if len(dev_text) > 1 else ""
+            current_text = [first_part] if (first_part and not _is_placeholder(first_part)) else []
+            continue
+
+        if upper.startswith("VOICE:"):
+            _flush_dev()
+            current_section = "voice"
+            voice_text = cleaned.split(":", 1)
+            voice_content = voice_text[1].strip() if len(voice_text) > 1 else ""
+            if voice_content and not _is_placeholder(voice_content):
+                narration["voices"].append(voice_content)
+            continue
+
+        if upper.startswith("FOREWARNING:"):
+            _flush_dev()
+            current_section = None
+            val = cleaned.split(":", 1)[1].strip()
+            if val and not _is_placeholder(val):
+                narration["forewarning"] = val
             continue
 
         # Continuation of current section
-        if current_section == "development" and line_stripped:
+        if current_section == "development" and line_stripped and not _is_placeholder(line_stripped):
             current_text.append(line_stripped)
 
     # Don't forget the last development
-    if current_section == "development" and current_text:
-        narration["developments"].append(" ".join(current_text))
+    _flush_dev()
 
-    # Validation: at minimum we need a headline
+    # Keep the latest 3 developments / 2 voices in case the model emitted a draft before final
+    if len(narration["developments"]) > 3:
+        narration["developments"] = narration["developments"][-3:]
+    if len(narration["voices"]) > 2:
+        narration["voices"] = narration["voices"][-2:]
+
+    # Validation: at minimum we need a non-placeholder headline
     if not narration["headline"]:
-        # Try to extract first sentence as headline fallback
-        safe_content = content if isinstance(content, str) else ""
-        first_line = safe_content.strip().split("\n")[0] if safe_content else ""
-        if len(first_line) > 10:
-            narration["headline"] = first_line[:120]
-        else:
+        for line in content.strip().split("\n"):
+            cand = _clean_section_prefix(line)
+            if len(cand) > 15 and not _is_placeholder(cand) and not cand.upper().startswith(("DEVELOPMENT", "VOICE:", "FOREWARNING:")):
+                narration["headline"] = cand[:180]
+                break
+        if not narration["headline"]:
             return None
 
     return narration

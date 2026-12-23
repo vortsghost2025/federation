@@ -1533,6 +1533,13 @@ def _call_provider(
             "Authorization": f"Bearer {key}",
         }
         url = NIM_BASE_URL
+        _ml = (model or "").lower()
+        if "nemotron-3.5-" in _ml or "nemotron-3-nano-omni" in _ml:
+            eff_max = max(int(max_tokens or 500), 1024)
+            payload_dict["max_tokens"] = eff_max
+            payload_dict["reasoning_budget"] = min(256, max(128, eff_max // 4))
+        elif "nemotron-3-ultra" in _ml:
+            payload_dict["max_tokens"] = max(int(max_tokens or 500), 1536)
 
     elif provider == "gemini":
         if not GEMINI_API_KEY:
