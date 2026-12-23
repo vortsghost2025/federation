@@ -2,9 +2,13 @@
 Narrator route handlers — extracted from main.py
 """
 
+import json
+import logging
+
 from fastapi import APIRouter, HTTPException
 from state import game_state
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["narrator"])
 
 
@@ -57,22 +61,13 @@ async def narrator_generate():
     """Manually trigger narration generation.
 
     This is a standalone endpoint for testing/observation.
-    Normally, narration runs inside autonomous_tick() Step 6.
+    Normally, narration runs inside autonomous_tick() Step 9 / worker post-tick.
     """
     try:
+        from narrator import generate_narration
         from tick_engine import _get_observer_redis
-        try:
-            from main import NARRATOR_AVAILABLE, logger
-        except ImportError:
-            NARRATOR_AVAILABLE = False
-            logger = None
-    except ImportError:
-        NARRATOR_AVAILABLE = False
-        _get_observer_redis = None
-        logger = None
-
-    if not NARRATOR_AVAILABLE:
-        return {"status": "unavailable", "error": "narrator module not imported"}
+    except ImportError as e:
+        return {"status": "unavailable", "error": f"narrator module not imported: {e}"}
 
     _r = _get_observer_redis()
 
@@ -87,13 +82,11 @@ async def narrator_generate():
             }
         )
 
-    import json
-
     tick_decisions = []
     for npc in npc_list:
         cid = npc["char_id"]
         try:
-            raw = _r.zrange(f"npc_decisions:{cid}", 0, -1)
+            raw = _r.zrevrange(f"npc_decisions:{cid}", 0, 4)
             for item in raw:
                 try:
                     tick_decisions.append(json.loads(item))
@@ -111,16 +104,13 @@ async def narrator_generate():
         pass
 
     try:
-        from narrator import generate_narration
-
         result = generate_narration(
             world_state=world_state,
             tick_decisions=tick_decisions,
         )
         return {"status": "completed", **result}
     except Exception as e:
-        if logger:
-            logger.error("Narrator generate failed: %s", e)
+        logger.error("Narrator generate failed: %s", e)
         return {"status": "error", "error": str(e)}
 
 
@@ -128,26 +118,14 @@ async def narrator_generate():
 async def narrator_history(limit: int = 10):
     """Get recent narrations for the observer dashboard."""
     try:
-        from tick_engine import _get_observer_redis
-        try:
-            from main import NARRATOR_AVAILABLE, logger
-        except ImportError:
-            NARRATOR_AVAILABLE = False
-            logger = None
-    except ImportError:
-        NARRATOR_AVAILABLE = False
-        logger = None
-
-    if not NARRATOR_AVAILABLE:
-        return {"status": "unavailable", "error": "narrator module not imported"}
+        from narrator import get_narration_history
+    except ImportError as e:
+        return {"status": "unavailable", "error": f"narrator module not imported: {e}"}
 
     limit = min(max(limit, 1), 50)
     try:
-        from narrator import get_narration_history
-
         narrations = get_narration_history(limit=limit)
         return {"status": "ok", "narrations": narrations, "count": len(narrations)}
     except Exception as e:
-        if logger:
-            logger.error("Narrator history failed: %s", e)
+        logger.error("Narrator history failed: %s", e)
         return {"status": "error", "error": str(e)}

@@ -542,6 +542,9 @@ def call_llm(system_prompt: str, user_prompt: str, model: str = "", r=None, call
         key_tag = "primary" if attempt_key == NVIDIA_API_KEY else "fallback"
         start = time.monotonic()
         try:
+            _model_l = attempt_model.lower()
+            _is_nemotron_reasoning = "nemotron-3" in _model_l or "reasoning" in _model_l
+            eff_max_tokens = max(MAX_OUTPUT_TOKENS, 2048) if _is_nemotron_reasoning else MAX_OUTPUT_TOKENS
             body = {
                 "model": attempt_model,
                 "messages": [
@@ -549,8 +552,13 @@ def call_llm(system_prompt: str, user_prompt: str, model: str = "", r=None, call
                     {"role": "user", "content": user_prompt},
                 ],
                 "temperature": 0.7,
-                "max_tokens": MAX_OUTPUT_TOKENS,
+                "max_tokens": eff_max_tokens,
             }
+            # Models verified live (2026-12-22) to accept top-level reasoning_budget;
+            # prevents thinking tokens from exhausting max_tokens and leaving content=None.
+            # (nemotron-3-ultra-550b rejects reasoning_budget with HTTP 400, so scope strictly.)
+            if "nemotron-3.5-" in _model_l or "nemotron-3-nano-omni" in _model_l:
+                body["reasoning_budget"] = min(384, eff_max_tokens // 4)
             if MODEL_EXTRA_BODY:
                 try:
                     extra = json.loads(MODEL_EXTRA_BODY)
@@ -558,9 +566,9 @@ def call_llm(system_prompt: str, user_prompt: str, model: str = "", r=None, call
                 except json.JSONDecodeError:
                     pass
             if MODEL_ENABLE_THINKING and MODEL_REASONING_BUDGET > 0:
-                body.setdefault("extra_body", {})
-                body["extra_body"]["chat_template_kwargs"] = {"enable_thinking": True}
-                body["extra_body"]["reasoning_budget"] = min(MODEL_REASONING_BUDGET, MAX_OUTPUT_TOKENS // 2)
+                body["chat_template_kwargs"] = {"enable_thinking": True}
+                if "nemotron-3.5-" in _model_l or "nemotron-3-nano-omni" in _model_l:
+                    body["reasoning_budget"] = min(MODEL_REASONING_BUDGET, eff_max_tokens // 2)
 
             attempt_key = _api_key_for_model(attempt_model)
             with httpx.Client(timeout=timeout) as client:

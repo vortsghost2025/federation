@@ -23,7 +23,7 @@ from redis_helper import (
     redis_exists,
 )
 
-STALE_THRESHOLD = 600  # 10 minutes in seconds
+STALE_THRESHOLD = 900  # 15 minutes in seconds (TICK_INTERVAL=600 + tick time)
 
 
 def check():
@@ -51,12 +51,17 @@ def run_check():
         try:
             narration = json.loads(narration_raw)
             result["data"]["narration_preview"] = str(
-                narration.get("text", narration_raw)
+                narration.get("headline", narration.get("text", narration_raw))
             )[:200]
+            if not narration_ts and narration.get("ts"):
+                narration_ts = str(narration.get("ts"))
         except (json.JSONDecodeError, AttributeError):
             result["data"]["narration_preview"] = str(narration_raw)[:200]
     else:
         result["data"]["narration_preview"] = "NONE"
+
+    if not narration_ts:
+        narration_ts = redis_get("narration:cooldown")
 
     # Check staleness
     if narration_ts:
@@ -112,11 +117,10 @@ def run_check():
             "summary": result["summary"],
             "narration_age": str(result["data"].get("narration_age_seconds", "N/A")),
             "leader_thoughts": str(len(leader_thoughts)),
+            "alerts": "; ".join(result["alerts"]) if result["alerts"] else "",
             "timestamp": str(now),
         },
     )
-    if result["alerts"]:
-        redis_hset("monitor:live_narration", "alerts", "; ".join(result["alerts"]))
 
     return result
 

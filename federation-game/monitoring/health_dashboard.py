@@ -47,7 +47,8 @@ def run_check():
         stall = int(stall_count) if stall_count else 0
     except (ValueError, TypeError):
         stall = 0
-    stall_status = "OK" if stall < 3 else "WARNING" if stall < 4 else "CRITICAL"
+    # Cadence-aware thresholds for TICK_INTERVAL=600 (matches monitor.py=15, auto_restart.py=20)
+    stall_status = "OK" if stall < 15 else "WARNING" if stall < 20 else "CRITICAL"
     components.append(
         {
             "name": "tick_stalls",

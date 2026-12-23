@@ -125,11 +125,26 @@ def _json_default(value: Any) -> str:
     return str(value)
 
 
+_ZSET_MAX_ENTRIES = {
+    NPC_TURNS_KEY: 5000,
+    NPC_TOOL_EVENTS_KEY: 5000,
+    NPC_MEMORY_EVENTS_KEY: 1000,
+    SIM_OPERATOR_HISTORY_KEY: 1000,
+    SIM_OPERATOR_RECOVERY_KEY: 1000,
+    SIM_OPERATOR_ALERTS_KEY: 500,
+}
+
+
 def _zadd_json(key: str, payload: Dict[str, Any], score: Optional[float] = None) -> None:
     r = _get_redis()
     ts = score if score is not None else time.time()
-    r.zadd(key, {json.dumps(payload, default=_json_default): ts})
-    r.expire(key, _RECENT_LOG_TTL)
+    max_entries = _ZSET_MAX_ENTRIES.get(key, 2000)
+    pipe = r.pipeline()
+    pipe.zadd(key, {json.dumps(payload, default=_json_default): ts})
+    pipe.zremrangebyscore(key, "-inf", ts - _RECENT_LOG_TTL)
+    pipe.zremrangebyrank(key, 0, -(max_entries + 1))
+    pipe.expire(key, _RECENT_LOG_TTL)
+    pipe.execute()
 
 
 def _set_status(payload: Dict[str, Any]) -> None:
@@ -336,8 +351,20 @@ def _validate(
 
 
 def _log_turns(turns: List[Dict[str, Any]]) -> None:
+    if not turns:
+        return
+    r = _get_redis()
+    now = time.time()
+    max_entries = _ZSET_MAX_ENTRIES.get(NPC_TURNS_KEY, 5000)
+    pipe = r.pipeline()
     for turn in turns:
-        _zadd_json(NPC_TURNS_KEY, turn, score=turn.get("timestamp"))
+        ts = turn.get("timestamp")
+        score = ts if ts is not None else now
+        pipe.zadd(NPC_TURNS_KEY, {json.dumps(turn, default=_json_default): score})
+    pipe.zremrangebyscore(NPC_TURNS_KEY, "-inf", now - _RECENT_LOG_TTL)
+    pipe.zremrangebyrank(NPC_TURNS_KEY, 0, -(max_entries + 1))
+    pipe.expire(NPC_TURNS_KEY, _RECENT_LOG_TTL)
+    pipe.execute()
 
 
 def _log_memory_events(tick_id: str, auto_result: Dict[str, Any], tick_ts: float) -> None:
@@ -553,8 +580,8 @@ def run_simulation_operator_tick(
                 decisions,
                 progress_callback=lambda phase, payload: _progress_status(tick_id, phase, payload),
                 cognition_overrides={
-                    "max_llm_calls_per_tick": 1,
-                    "ambient_trigger_rate": 0.0,
+                    "max_llm_calls_per_tick": MAX_LLM_CALLS_PER_TICK,
+                    "ambient_trigger_rate": AMBIENT_TRIGGER_RATE,
                 },
                 narration_llm_enabled=False,
             )

@@ -458,10 +458,15 @@ def generate_narration(
     try:
         narration_json = json.dumps(result)
         r.set("narration:latest", narration_json, ex=86400)
+        r.set("narration:timestamp", str(now), ex=86400)
         r.zadd("narration:history", {narration_json: now})
         r.expire("narration:history", 86400 * 30)
         r.zremrangebyrank("narration:history", 0, -501)
-        r.set("narration:cooldown", str(now), ex=600)
+        # Only set cooldown when LLM narration actually ran — a fast
+        # llm_enabled=False fallback during autonomous_tick must not lock out
+        # the worker's subsequent /narrator/generate LLM call.
+        if result.get("source") == "llm":
+            r.set("narration:cooldown", str(now), ex=600)
     except Exception as e:
         logger.warning("Failed to store narration: %s", e)
 

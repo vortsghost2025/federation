@@ -24,7 +24,7 @@ from redis_helper import (
     redis_exists,
 )
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+BACKEND_URL = os.getenv("BACKEND_URL", "https://federation-game.deliberatefederation.cloud")
 
 
 def check():
@@ -102,15 +102,17 @@ def run_check():
         )
         all_ok = False
 
-    # 3. Stall count check
+    # 3. Stall count check (cadence-aware for TICK_INTERVAL=600; alert threshold=15)
     stall_count_raw = redis_get("monitor:stall_count")
     try:
         stall_count = int(stall_count_raw) if stall_count_raw else 0
     except (ValueError, TypeError):
         stall_count = -1
 
-    if stall_count == 0:
-        result["checks"].append({"name": "stall_count", "ok": True, "detail": "0"})
+    if 0 <= stall_count < 15:
+        result["checks"].append(
+            {"name": "stall_count", "ok": True, "detail": f"{stall_count} (<15)"}
+        )
     else:
         result["checks"].append(
             {"name": "stall_count", "ok": False, "detail": str(stall_count)}

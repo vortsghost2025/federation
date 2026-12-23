@@ -26,10 +26,10 @@ import subprocess
 from datetime import datetime, timezone
 
 # --- Config ---
-# Backend is reachable from the VPS host via the published docker-proxy port
-# (127.0.0.1:8000). Container IPs (172.26.0.11) went stale; do not hardcode them.
-BACKEND_URL = os.environ.get("FED_BACKEND_URL", "http://127.0.0.1:8000")
+# Backend port 8000 is NOT bound to the host (genesis-viewer owns host :8000);
+# probe through the public HTTPS endpoint so Traefik + backend are verified end-to-end.
 PUBLIC_URL = "https://federation-game.deliberatefederation.cloud"
+BACKEND_URL = os.environ.get("FED_BACKEND_URL", PUBLIC_URL)
 HEALTHZ_PATH = "/healthz"
 ASYNC_STATUS_PATH = "/simulation/autonomous/status"
 HEALTHZ_TIMEOUT = 5

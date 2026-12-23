@@ -91,13 +91,18 @@ function computeVerdict(status) {
   var cascadePct = temp > 1.5 ? temp : (temp * 100);
   m.cascade = cascadePct;
 
+  // cascade_temperature measures REACTION INTENSITY (process), not danger.
+  // It must NOT drive the overall verdict: a healthy world (morale 99,
+  // stability 97, threat 27) was showing CRISIS purely because NPCs were
+  // reacting a lot. The Situation Room (map_endpoints._build_crisis_readout)
+  // already evaluates only vitals; the verdict now matches it. Cascade
+  // activity is still displayed as a label in `parts` below.
   var score = Math.max(
     sevScore('morale', m.morale),
     sevScore('stability', m.stability),
     sevScore('threat', m.threat),
     sevScore('tension', m.tension),
-    sevScore('anomaly', m.anomaly),
-    sevScore('cascade', cascadePct)
+    sevScore('anomaly', m.anomaly)
   );
   var state = score >= 4 ? 'crisis' : (score >= 3 ? 'unstable' : (score >= 2 ? 'watch' : 'stable'));
   var labelMap = {stable:'STABLE', watch:'WATCH', unstable:'UNSTABLE', crisis:'CRISIS'};

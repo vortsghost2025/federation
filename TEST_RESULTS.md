@@ -676,3 +676,19 @@ Operator-approved items 1-3 from the page-improvement list. Frontend-only plus o
 - **Fix:** whitelisted pure-computation stdlib modules (`math`, `random`, `statistics`, `json`, `csv`, `datetime`, `itertools`, `collections`, `re`, `functools`, `operator`). AST `visit_Import`/`visit_ImportFrom` permits only those modules (star imports denied); the collector binds import names so `math.sqrt`/`random.gauss` pass the name gate; the runner's restricted builtins now include a whitelist-gated `_safe_import` that raises ImportError for anything else.
 - **Pre-deploy tests on VPS host (all pass):** Monte Carlo (math/random/statistics) AST `None`, runner prints `mean: -0.0183`, `stdev: 1.0196`, `sqrt2: 1.414...`; `import os`/`import socket` denied at AST AND runtime; dunder `__subclasses__` denied; `from math import *` denied.
 - **Deploy:** syntax local+VPS, host `.bak.20261122`, restarted 4 agents between ticks (gate False, leases empty), md5 `6bbc37b0` local=host=all 4 agent containers.
+
+## AT - 2026-11-26: cascade banner mislabel + causality review (external critique verified)
+
+- **Causality verdict (file:line):** `process_cascade` (event_cascade.py:452-588) writes ONLY `npc_world_events` (:532), `cascade_last_processed` (:560), `cascade_temperature` (:576), `cascade_summary` (:580), `cascade_chains` (:556). `_apply_mood_shift` (:244-251) writes `npc_mood:{char_id}`; `_apply_decision_bias` (:254-265) writes `npc_decision_bias:{char_id}` (TTL 300s). **No writes anywhere in event_cascade.py to faction_power, threat_level, morale, stability, resource_abundance, defections, or deaths.** So: cascade is behaviorally causal (mood + bias + new world-event feed) but does NOT move world vitals. Not display-only, but not a vitals engine either.
+- **Banner bug confirmed:** simulation.js `computeVerdict` (old :94-101) took max of sevScore over vitals AND cascade. `severityInfo('cascade', v)` (:45-49) returns OVERHEATING at v>80, and `sevScore` (:60) maps that to 4 → `state='crisis'` (:102). Live state at time of critique: cascade_temperature **0.942** with morale **99**, stability **97.04**, threat **27.06** → banner said CRISIS from cascade alone.
+- **Situation Room is authoritative:** `map_endpoints._build_crisis_readout` (:777-838) scores severity ONLY from vitals (anomaly>=70, threat>=70, morale<=15, tension>=60, stability<=30) → severity 0 → "No active crisis. Federation is stable." Correct.
+- **Fix:** `computeVerdict` now scores only vitals (morale/stability/threat/tension/anomaly); cascade activity remains a display label in `parts`, not a crisis input.
+- **Node test on the real function:** cascade 94% + healthy vitals → `{"state":"stable","label":"STABLE"}`; old logic scored 4 = crisis. PROVEN.
+- **Deploy:** static frontend/+public_html, host `.bak.20261126`, md5 `c1f7b9e3` local=host, simulation.html 200.
+
+## AU - 2026-12-02: read_artifacts by artifact_id + 24h review
+
+- **Health (24h):** tick clean ~88s, capreq 843, 8 pins, llm 100, site 200, all containers up 8 days, 0 UnboundLocalError, sandbox zero escapes.
+- **New capability:** `read_artifacts` now fetches a specific artifact by UUID from `npc_artifacts:global`/`npc_artifacts:moderator` (1500-char excerpt) when the decision text names one, returning `artifact_read_by_id` (or `artifact_not_found`). Previously only the partner's recent 6 artifacts were readable, which caused Shadowborn's 4-day "please provide full content of 69a0f9ad" loop. Pin enforcement (extract-intent) unchanged.
+- **Live test in agent container:** decision with the 69a0f9ad UUID returned `artifact_read_by_id` with the moderator summary content. Deployed between ticks (gate False, host `.bak.20261202`), md5 `abcf8302` local=host=all 4 agent containers.
+- **Rituals:** comp_010 answered with the FULL aggregates content (`msg_35bebbd021ca`); capreq_f60d351e00af (char_001 ESII sector weights) closed + binding decline (`msg_345c2d9db9`); 4 unread -> 0 of 108, sent 90.

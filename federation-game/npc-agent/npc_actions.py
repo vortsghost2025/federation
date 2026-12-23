@@ -1025,48 +1025,97 @@ def execute_decision(decision: dict, r, contacts: dict):
                          f"{str(_read_fact.get('text'))[:120]}"),
             })
         else:
-            try:
-                partner_artifacts = r.lrange(f"npc_artifacts:{partner_id}", -6, -1)
-                if partner_artifacts:
-                    summaries = []
-                    titles = []
-                    for a in reversed(partner_artifacts):
-                        try:
-                            obj = json.loads(a)
-                            titles.append(obj.get("title", "?"))
-                            summ = f"{obj.get('title', '?')} ({obj.get('artifact_type', 'text')})"
-                            # 2026-11-12: include a content excerpt so agents can actually
-                            # READ artifact bodies (previously titles only), per moderator
-                            # directive - capped at 600 chars to keep the summary bounded.
-                            content = (obj.get("content") or "")[:600]
-                            if content:
-                                summ += f" :: {content}"
-                            summaries.append(summ)
-                        except Exception:
-                            pass
-                    result["action_taken"] = f"read {len(summaries)} recent artifacts from {partner_id}"
-                    result["summary"] = "; ".join(summaries)
-                    logger.info("[%s] Read artifacts from %s: %s", CHAR_ID, partner_id, summaries)
-                    _session_append(r, {
-                        "kind": "artifact_read",
-                        "actor": NPC_NAME,
-                        "from_name": contacts.get(partner_id, partner_id),
-                        "from": partner_id,
-                        "title": titles[0] if titles else "(none)",
-                        "body": f"read {len(titles)} recent artifact(s)",
-                    })
-                else:
-                    result["action_taken"] = "no_artifacts"
-                    _session_append(r, {
-                        "kind": "artifact_read",
-                        "actor": NPC_NAME,
-                        "from_name": contacts.get(partner_id, partner_id),
-                        "from": partner_id,
-                        "title": "(none available)",
-                        "body": "partner has no artifacts yet",
-                    })
-            except Exception as e:
-                result["action_taken"] = f"read_error: {e}"
+            # Direct fetch by artifact_id when the decision names a UUID: lets
+            # NPCs read a specific moderator/global artifact instead of only
+            # the partner's recent list (previously impossible, which caused
+            # repeated "please provide full content" requests to the moderator).
+            import re as _re_uuid
+            _uuid_m = _re_uuid.search(
+                r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+                _read_pin_text,
+            )
+            if _uuid_m:
+                try:
+                    _want_id = _uuid_m.group(0).lower()
+                    _found = None
+                    for src in ("npc_artifacts:global", "npc_artifacts:moderator"):
+                        for a in r.lrange(src, 0, -1):
+                            try:
+                                obj = json.loads(a)
+                            except Exception:
+                                continue
+                            if str(obj.get("artifact_id", "")).lower() == _want_id:
+                                _found = obj
+                                break
+                        if _found:
+                            break
+                    if _found:
+                        _content = str(_found.get("content") or "")
+                        result["action_taken"] = "artifact_read_by_id"
+                        result["summary"] = (
+                            f"Read artifact {_want_id} ('{_found.get('title', '?')}') - excerpt: "
+                            + _content[:1500]
+                        )
+                        result["output"] = _content[:1500]
+                        _session_append(r, {
+                            "kind": "artifact_read",
+                            "actor": NPC_NAME,
+                            "title": _found.get("title", _want_id),
+                            "body": f"read by id {_want_id}; excerpt: {_content[:150]}",
+                        })
+                    else:
+                        result["action_taken"] = "artifact_not_found"
+                        result["summary"] = f"No artifact with id {_want_id} exists in global/moderator stores"
+                        _session_append(r, {
+                            "kind": "artifact_read",
+                            "actor": NPC_NAME,
+                            "body": f"artifact id {_want_id} not found",
+                        })
+                except Exception as e:
+                    result["action_taken"] = f"read_error: {e}"
+            else:
+                try:
+                    partner_artifacts = r.lrange(f"npc_artifacts:{partner_id}", -6, -1)
+                    if partner_artifacts:
+                        summaries = []
+                        titles = []
+                        for a in reversed(partner_artifacts):
+                            try:
+                                obj = json.loads(a)
+                                titles.append(obj.get("title", "?"))
+                                summ = f"{obj.get('title', '?')} ({obj.get('artifact_type', 'text')})"
+                                # 2026-11-12: include a content excerpt so agents can actually
+                                # READ artifact bodies (previously titles only), per moderator
+                                # directive - capped at 600 chars to keep the summary bounded.
+                                content = (obj.get("content") or "")[:600]
+                                if content:
+                                    summ += f" :: {content}"
+                                summaries.append(summ)
+                            except Exception:
+                                pass
+                        result["action_taken"] = f"read {len(summaries)} recent artifacts from {partner_id}"
+                        result["summary"] = "; ".join(summaries)
+                        logger.info("[%s] Read artifacts from %s: %s", CHAR_ID, partner_id, summaries)
+                        _session_append(r, {
+                            "kind": "artifact_read",
+                            "actor": NPC_NAME,
+                            "from_name": contacts.get(partner_id, partner_id),
+                            "from": partner_id,
+                            "title": titles[0] if titles else "(none)",
+                            "body": f"read {len(titles)} recent artifact(s)",
+                        })
+                    else:
+                        result["action_taken"] = "no_artifacts"
+                        _session_append(r, {
+                            "kind": "artifact_read",
+                            "actor": NPC_NAME,
+                            "from_name": contacts.get(partner_id, partner_id),
+                            "from": partner_id,
+                            "title": "(none available)",
+                            "body": "partner has no artifacts yet",
+                        })
+                except Exception as e:
+                    result["action_taken"] = f"read_error: {e}"
 
     elif cat == "investigate":
         note = _compact_text(desc, 180) or _compact_text(reasoning, 180) or "investigating the pair state"
